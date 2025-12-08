@@ -4,15 +4,18 @@ namespace App\Services;
 
 use App\Models\Employee;
 use Carbon\Carbon;
-use Illuminate\Support\Facades\Http;
 
 class PayrollCalculator
 {
-    // 1. Hitung Insentif
+    /**
+     * 1. Hitung Insentif
+     * Hanya untuk karyawan Tetap.
+     */
     public function calculateIncentive(Employee $emp)
     {
         if ($emp->status !== 'Tetap') return 0;
 
+        // Hitung selisih tahun dari Tanggal Bergabung sampai Sekarang
         $masaKerjaTahun = Carbon::parse($emp->tanggal_bergabung)->diffInYears(now());
 
         if ($masaKerjaTahun < 1) {
@@ -20,74 +23,106 @@ class PayrollCalculator
         } elseif ($masaKerjaTahun == 1) {
             return 1100000;
         } else {
-            // Rumus: 1.1jt + (selisih tahun * 100rb)
-            // Contoh 3 tahun: 1.1jt + (2 * 100rb) = 1.3jt
+            // Masa kerja > 1 tahun: 1.1jt + ((tahun - 1) * 100rb)
             return 1100000 + (($masaKerjaTahun - 1) * 100000);
         }
     }
 
-    // 2. Hitung Lembur
+    /**
+     * 2. Hitung Lembur
+     * Rumus Progresif: Jam 1-4 (x1), Jam >4 (x2)
+     */
     public function calculateOvertime(Employee $emp, $jamLembur)
     {
         if ($jamLembur <= 0) return 0;
 
-        // Tentukan Upah Per Jam
+        // Tentukan Upah Per Jam (Pembagi)
         if ($emp->status == 'HL') {
-            $upahPerJam = $emp->gaji_pokok / 200;
+            $pembagi = 200;
+            $basisGaji = $emp->gaji_pokok; // HL cuma Gaji Pokok
         } else {
-            $upahPerJam = ($emp->gaji_pokok + $emp->tunjangan_tetap) / 173;
+            $pembagi = 173;
+            $basisGaji = $emp->gaji_pokok + $emp->tunjangan_tetap; // Tetap/Kontrak
         }
 
-        // Logic Multiplier (1-4 jam x1, >4 jam x2)
-        // Asumsi: Ini progresif. Jika lembur 5 jam, maka (4x1) + (1x2)
-        $lemburX1 = min($jamLembur, 4);
-        $lemburX2 = max(0, $jamLembur - 4);
+        $upahPerJam = $basisGaji / $pembagi;
 
-        $totalJamHitung = ($lemburX1 * 1) + ($lemburX2 * 2);
+        // Logic Multiplier
+        $lemburX1 = min($jamLembur, 4);       // Maksimal 4 jam pertama
+        $lemburX2 = max(0, $jamLembur - 4);   // Sisa jam setelah jam ke-4
 
-        return $upahPerJam * $totalJamHitung;
+        $totalUpah = ($lemburX1 * 1 * $upahPerJam) + ($lemburX2 * 2 * $upahPerJam);
+
+        return $totalUpah;
     }
 
-    // 3. Hitung NWNP (Integrasi API Simulasi)
+    /**
+     * 3. Hitung NWNP (Integrasi API Presensi)
+     */
     public function calculateNWNP(Employee $emp, $bulan, $tahun)
     {
-        // Panggil Fungsi Simulasi API di bawah
-        $absentData = $this->fetchAttendanceApi($emp->id, $bulan, $tahun);
+        // --- MULAI SIMULASI API ---
         
-        // Filter hari libur (Sabtu/Minggu) tidak dihitung NWNP
-        // Namun requirement bilang: "ketidakhadiran non hari libur langsung dianggap NWNP"
-        // Kita asumsikan API sudah mengembalikan jumlah hari TIDAK MASUK di hari kerja.
-        
-        $jumlahHariAlpha = $absentData['total_absent_days']; 
+        // Seolah-olah kita memanggil API:
+        // $response = Http::get("https://api-presensi.trisakti.com/v1?nip={$emp->nip}&periode={$tahun}-{$bulan}");
+        // $apiData = $response->json();
 
-        $potongan = ($jumlahHariAlpha * $emp->gaji_pokok) / 30;
+        // Kita panggil fungsi simulasi di bawah
+        $apiData = $this->simulateApiAttendance($emp->nip, "$tahun-$bulan");
         
+        // --- SELESAI SIMULASI ---
+
+        // Ambil jumlah hari Alpha (Tanpa Keterangan)
+        // Requirement: "ketidakhadiran non hari libur langsung dianggap NWNP"
+        $jumlahAlpha = $apiData['data']['alpha'];
+
+        // Rumus NWNP: (Jumlah Hari Tidak Hadir x Gaji Pokok) / 30
+        $potongan = ($jumlahAlpha * $emp->gaji_pokok) / 30;
+
         return [
-            'days' => $jumlahHariAlpha,
-            'amount' => $potongan
+            'days' => $jumlahAlpha,
+            'amount' => $potongan,
+            'details' => $apiData // Menyimpan data mentah API jika butuh debug
         ];
     }
 
-    // 4. Hitung BPJS
+    /**
+     * 4. Hitung BPJS
+     * 3% dari (Gaji Pokok + Tunjangan Tetap)
+     */
     public function calculateBPJS(Employee $emp)
     {
+        // Cek flag di database apakah karyawan ini dipotong BPJS
         if (!$emp->potong_bpjs) return 0;
+
         return ($emp->gaji_pokok + $emp->tunjangan_tetap) * 0.03;
     }
 
-    // --- SIMULASI API ---
-    private function fetchAttendanceApi($employeeId, $bulan, $tahun)
+    /**
+     * FUNGSI SIMULASI SERVER API
+     * Ini bertindak sebagai "Server Luar" yang mengembalikan JSON
+     */
+    private function simulateApiAttendance($nip, $periode)
     {
-        // Dalam real case, ini pakai Http::get('url-api-presensi')
-        // Kita simulasi return JSON
-        
-        // Logika acak untuk simulasi
-        $randomAbsent = rand(0, 3); 
-        
+        // Supaya terlihat realistis, kita acak jumlah alpha (0 sampai 3 hari)
+        // Dalam real-case, angka ini fix dari database mesin fingerprint
+        $randomAlpha = rand(0, 3); 
+
+        // Struktur JSON Response
         return [
-            'employee_id' => $employeeId,
-            'period' => "$bulan-$tahun",
-            'total_absent_days' => $randomAbsent 
+            "meta" => [
+                "code" => 200,
+                "status" => "success"
+            ],
+            "data" => [
+                "nip" => $nip,
+                "periode" => $periode,
+                "total_hari_kerja" => 22, // Asumsi hari kerja sebulan
+                "hadir" => 22 - $randomAlpha,
+                "sakit" => 0,
+                "izin" => 0,
+                "alpha" => $randomAlpha // Ini yang akan jadi pengurang gaji
+            ]
         ];
     }
 }
