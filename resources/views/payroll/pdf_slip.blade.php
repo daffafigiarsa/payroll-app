@@ -59,9 +59,9 @@
         </thead>
         <tbody>
             <tr>
-                <td>Gaji Pokok</td>
+            <td>Gaji Pokok</td>
                 <td class="text-right">{{ number_format($payroll->basic_salary, 0, ',', '.') }}</td>
-                <td>Potongan NWNP ({{ $payroll->absent_days }} hari)</td>
+                <td>Potongan NWNP ({{ $payroll->absent_days }} Hari Alpha)</td>
                 <td class="text-right">{{ number_format($payroll->nwnp_deduction, 0, ',', '.') }}</td>
             </tr>
             <tr>
@@ -97,7 +97,7 @@
 
     <div style="margin-top: 30px; border: 2px solid #000; padding: 10px; text-align: center;">
         <h3>TAKE HOME PAY: Rp {{ number_format($payroll->total_salary, 0, ',', '.') }}</h3>
-        <small><i>Terbilang: {{ ucwords(terbilang($payroll->total_salary)) }} Rupiah</i></small>
+        <small><i>Terbilang: {{ ucwords($terbilangString) }}</i></small>
     </div>
 
     <div style="margin-top: 50px;">

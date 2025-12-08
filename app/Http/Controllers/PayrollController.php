@@ -83,7 +83,36 @@ class PayrollController extends Controller
     {
         $payroll = Payroll::with('employee')->findOrFail($id);
         
-        $pdf = PDF::loadView('payroll.pdf_slip', compact('payroll'));
+        // 1. Panggil fungsi terbilang di sini
+        $terbilangString = $this->terbilang($payroll->total_salary) . ' rupiah';
+        
+        // 2. Kirim variabel $terbilangString ke View
+        $pdf = PDF::loadView('payroll.pdf_slip', compact('payroll', 'terbilangString'));
+        
         return $pdf->download('slip-gaji-'.$payroll->employee->nama.'.pdf');
+    }
+    // --- FUNGSI TAMBAHAN: TERBILANG ---
+    private function terbilang($nilai) {
+        $nilai = abs($nilai);
+        $huruf = array("", "satu", "dua", "tiga", "empat", "lima", "enam", "tujuh", "delapan", "sembilan", "sepuluh", "sebelas");
+        $temp = "";
+        if ($nilai < 12) {
+            $temp = " ". $huruf[$nilai];
+        } else if ($nilai <20) {
+            $temp = $this->terbilang($nilai - 10). " belas";
+        } else if ($nilai < 100) {
+            $temp = $this->terbilang($nilai/10)." puluh". $this->terbilang($nilai % 10);
+        } else if ($nilai < 200) {
+            $temp = " seratus" . $this->terbilang($nilai - 100);
+        } else if ($nilai < 1000) {
+            $temp = $this->terbilang($nilai/100) . " ratus" . $this->terbilang($nilai % 100);
+        } else if ($nilai < 2000) {
+            $temp = " seribu" . $this->terbilang($nilai - 1000);
+        } else if ($nilai < 1000000) {
+            $temp = $this->terbilang($nilai/1000) . " ribu" . $this->terbilang($nilai % 1000);
+        } else if ($nilai < 1000000000) {
+            $temp = $this->terbilang($nilai/1000000) . " juta" . $this->terbilang($nilai % 1000000);
+        }
+        return $temp;
     }
 }
